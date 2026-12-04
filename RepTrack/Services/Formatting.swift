@@ -38,34 +38,24 @@ enum Fmt {
         return minutes >= 60 ? "\(minutes / 60)h \(minutes % 60)m" : "\(minutes)m"
     }
 
-    /// "40 lbs × 12", "BW × 10", "+10 lbs × 8", "45s", "Assist 30 lbs × 8".
-    static func set(_ set: PerformedSet, kind: ExerciseKind, unit: WeightUnit) -> String {
-        switch kind {
-        case .weighted:
-            return "\(weight(set.weight, unit)) × \(set.reps)"
-        case .bodyweight:
-            return set.weight > 0 ? "+\(weight(set.weight, unit)) × \(set.reps)" : "BW × \(set.reps)"
-        case .assisted:
-            return "−\(weight(set.weight, unit)) × \(set.reps)"
-        case .duration:
-            return set.weight > 0 ? "\(seconds(set.durationSeconds)) +\(weight(set.weight, unit))" : seconds(set.durationSeconds)
-        }
+    /// "145 lbs × 10", or "BW × 12" when no weight was used.
+    static func set(_ set: PerformedSet, unit: WeightUnit) -> String {
+        set.weight > 0 ? "\(weight(set.weight, unit)) × \(set.reps)" : "BW × \(set.reps)"
     }
+
+    /// Weight number alone ("145") or "BW".
+    static func load(_ value: Double) -> String { value > 0 ? number(value) : "BW" }
 }
 
 /// UserDefaults keys used with @AppStorage throughout the app.
 enum SettingsKey {
     static let weightUnit = "weightUnit"
-    static let weeklyTarget = "weeklyTarget"
     static let firstWeekday = "firstWeekday"
     static let autoStartRest = "autoStartRest"
     static let defaultRest = "defaultRest"
     static let restNotifications = "restNotifications"
     static let haptics = "hapticsEnabled"
-    static let showRPE = "showRPE"
     static let iCloudSync = "iCloudSync"
-    static let userName = "userName"
-    static let lockPhotos = "lockPhotos"
     static let didSeed = "didSeedLibrary"
 
     static func increment(_ equipment: Equipment) -> String { "increment.\(equipment.rawValue)" }
@@ -84,7 +74,8 @@ enum AppSettings {
     }
 
     static var hapticsEnabled: Bool {
-        defaults.object(forKey: SettingsKey.haptics) as? Bool ?? true
+        guard !AppEnvironment.isRunningTests else { return false }
+        return defaults.object(forKey: SettingsKey.haptics) as? Bool ?? true
     }
 
     static func increment(for exercise: Exercise?) -> Double {

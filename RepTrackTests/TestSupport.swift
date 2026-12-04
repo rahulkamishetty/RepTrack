@@ -30,7 +30,6 @@ enum TestSupport {
             for (j, p) in sets.enumerated() {
                 let log = SetLog(order: j, type: p.type, weight: p.weight, reps: p.reps, durationSeconds: p.durationSeconds)
                 log.isCompleted = true
-                log.rpe = p.rpe
                 context?.insert(log)
                 log.workoutExercise = we
                 logs.append(log)

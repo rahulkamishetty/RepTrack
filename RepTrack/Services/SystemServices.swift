@@ -69,38 +69,6 @@ enum Notifications {
     }
 }
 
-// MARK: - Progress photos (stored privately in the app container)
-
-enum PhotoStore {
-    static var directory: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let dir = base.appendingPathComponent("ProgressPhotos", isDirectory: true)
-        if !FileManager.default.fileExists(atPath: dir.path) {
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        }
-        return dir
-    }
-
-    /// Writes JPEG data with complete file protection (unreadable while the device is locked).
-    static func save(_ data: Data) throws -> String {
-        let name = UUID().uuidString + ".jpg"
-        #if os(iOS)
-        try data.write(to: directory.appendingPathComponent(name), options: [.atomic, .completeFileProtection])
-        #else
-        try data.write(to: directory.appendingPathComponent(name), options: [.atomic])
-        #endif
-        return name
-    }
-
-    static func load(_ name: String) -> Data? {
-        try? Data(contentsOf: directory.appendingPathComponent(name))
-    }
-
-    static func delete(_ name: String) {
-        try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
-    }
-}
-
 // MARK: - Unit conversion
 
 enum UnitConversion {
@@ -129,37 +97,6 @@ enum UnitConversion {
         }
         for eq in Equipment.allCases { d.removeObject(forKey: SettingsKey.increment(eq)) }
         try? context.save()
-    }
-}
-
-// MARK: - CSV export
-
-enum DataExport {
-    @MainActor
-    static func csv(_ sessions: [WorkoutSession], unit: WeightUnit) -> String {
-        var rows = ["date,workout,exercise,set,type,weight_\(unit.symbol),reps,seconds,rpe,completed"]
-        let df = ISO8601DateFormatter()
-        func esc(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
-        for s in sessions.sorted(by: { $0.startedAt < $1.startedAt }) where s.isCompleted {
-            for we in s.orderedExercises {
-                for (i, set) in we.orderedSets.enumerated() {
-                    rows.append([df.string(from: s.startedAt), esc(s.name), esc(we.exercise?.name ?? we.exerciseName),
-                                 "\(i + 1)", set.type.rawValue, Fmt.number(set.weight), "\(set.reps)",
-                                 "\(set.durationSeconds)", set.rpe.map { Fmt.number($0) } ?? "",
-                                 set.isCompleted ? "yes" : "no"].joined(separator: ","))
-                }
-            }
-        }
-        return rows.joined(separator: "\n")
-    }
-
-    @MainActor
-    static func writeCSV(_ sessions: [WorkoutSession], unit: WeightUnit) -> URL? {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("RepTrack-export.csv")
-        do {
-            try csv(sessions, unit: unit).write(to: url, atomically: true, encoding: .utf8)
-            return url
-        } catch { return nil }
     }
 }
 

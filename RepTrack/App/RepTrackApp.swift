@@ -3,141 +3,178 @@ import SwiftData
 
 @main
 struct RepTrackApp: App {
-    @State private var container = Persistence.makeContainer()
-    @State private var appState = AppState()
+    @State private var container = RepTrackApp.makeContainer()
+
+    @MainActor
+    private static func makeContainer() -> ModelContainer {
+        #if DEBUG
+        if DemoData.isEnabled { return Persistence.makeContainer(inMemory: true) }
+        #endif
+        return Persistence.makeContainer()
+    }
+    @State private var timer = RestTimer()
 
     var body: some Scene {
         WindowGroup {
-            RootView()
-                .environment(appState)
-                .environment(appState.timer)
-                .tint(.accentColor)
-                .task {
-                    ExerciseLibrary.seedIfNeeded(container.mainContext)
-                    appState.restoreActiveWorkout(container.mainContext)
-                }
+            if AppEnvironment.isRunningTests {
+                // Unit tests use this app as a host; keep it idle so it can't interfere.
+                Color.clear
+            } else {
+                app
+            }
         }
         .modelContainer(container)
     }
+
+    private var app: some View {
+            RootView()
+                .environment(timer)
+                .preferredColorScheme(.dark)
+                .task {
+                    #if DEBUG
+                    if DemoData.isEnabled { DemoData.populate(container.mainContext); return }
+                    #endif
+                    ExerciseLibrary.seedIfNeeded(container.mainContext)
+                    WorkoutStore.cleanUpLegacy(container.mainContext)
+                }
+    }
 }
 
-/// App-wide navigation state: selected tab and the in-progress workout.
-@MainActor
-@Observable
-final class AppState {
-    enum Tab: Hashable { case home, workout, progress, history, profile }
+enum AppEnvironment {
+    static let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+}
 
-    var selectedTab: Tab = .home
-    var isWorkoutPresented = false
-    let timer = RestTimer()
-    private(set) var workout: ActiveWorkoutViewModel?
+enum AppTab: String, CaseIterable {
+    case today, progress, week
 
-    var activeSession: WorkoutSession? { workout?.session }
-
-    func start(routine: Routine?, context: ModelContext) {
-        guard workout == nil else { isWorkoutPresented = true; return }
-        let session = ActiveWorkoutViewModel.startWorkout(from: routine, name: routine == nil ? "Quick Workout" : nil, context: context)
-        open(session, context: context)
+    var title: String {
+        switch self {
+        case .today: "Today"
+        case .progress: "Progress"
+        case .week: "My Week"
+        }
     }
 
-    func repeatWorkout(_ source: WorkoutSession, context: ModelContext) {
-        guard workout == nil else { isWorkoutPresented = true; return }
-        open(ActiveWorkoutViewModel.repeatWorkout(source, context: context), context: context)
-    }
-
-    private func open(_ session: WorkoutSession, context: ModelContext) {
-        workout = ActiveWorkoutViewModel(session: session, context: context, timer: timer)
-        isWorkoutPresented = true
-        Haptics.success()
-    }
-
-    func endWorkout() {
-        isWorkoutPresented = false
-        workout = nil
-    }
-
-    /// After a crash, restart or force-quit, pick up the unfinished workout where it was left.
-    func restoreActiveWorkout(_ context: ModelContext) {
-        let active = SessionStatus.active.rawValue
-        let descriptor = FetchDescriptor<WorkoutSession>(
-            predicate: #Predicate { $0.statusRaw == active },
-            sortBy: [SortDescriptor(\.startedAt, order: .reverse)])
-        if workout == nil, let session = try? context.fetch(descriptor).first {
-            workout = ActiveWorkoutViewModel(session: session, context: context, timer: timer)
+    var icon: String {
+        switch self {
+        case .today: "dumbbell.fill"
+        case .progress: "chart.line.uptrend.xyaxis"
+        case .week: "calendar"
         }
     }
 }
 
 struct RootView: View {
-    @Environment(AppState.self) private var appState
+    @State private var tab: AppTab = AppTab(rawValue: UserDefaults.standard.string(forKey: "tab") ?? "") ?? .today
+    @Environment(RestTimer.self) private var timer
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(SettingsKey.haptics) private var hapticsOn = true
 
     var body: some View {
-        @Bindable var appState = appState
-        TabView(selection: $appState.selectedTab) {
-            HomeView()
-                .tabItem { Label("Home", systemImage: "house.fill") }
-                .tag(AppState.Tab.home)
-            WorkoutTabView()
-                .tabItem { Label("Workout", systemImage: "dumbbell.fill") }
-                .tag(AppState.Tab.workout)
-            ProgressTabView()
-                .tabItem { Label("Progress", systemImage: "chart.line.uptrend.xyaxis") }
-                .tag(AppState.Tab.progress)
-            HistoryView()
-                .tabItem { Label("History", systemImage: "calendar") }
-                .tag(AppState.Tab.history)
-            ProfileView()
-                .tabItem { Label("Profile", systemImage: "person.crop.circle") }
-                .tag(AppState.Tab.profile)
-        }
-        .overlay(alignment: .bottom) {
-            if appState.activeSession != nil && !appState.isWorkoutPresented {
-                ResumeWorkoutBar()
-                    .padding(.bottom, 58) // sit just above the tab bar
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+        ZStack(alignment: .bottom) {
+            Group {
+                switch tab {
+                case .today: TodayView()
+                case .progress: ProgressTabView()
+                case .week: MyWeekView()
+                }
             }
-        }
-        .animation(.snappy, value: appState.activeSession != nil)
-        .fullScreenCover(isPresented: $appState.isWorkoutPresented) {
-            if let workout = appState.workout {
-                ActiveWorkoutView(viewModel: workout)
+            .transition(.opacity)
+
+            VStack(spacing: 10) {
+                if timer.isActive {
+                    RestTimerPill()
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                TabBar(selection: $tab)
             }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 4)
         }
+        .animation(.spring(duration: 0.4), value: tab)
+        .animation(.spring(duration: 0.4), value: timer.isActive)
+        .foregroundStyle(.white)
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { timer.checkCompletion() }
+        }
+        .onChange(of: timer.finishedCount) { _, _ in Haptics.success() }
     }
 }
 
-/// Floating bar shown when a workout is in progress but its screen is closed.
-struct ResumeWorkoutBar: View {
-    @Environment(AppState.self) private var appState
+struct TabBar: View {
+    @Binding var selection: AppTab
+    @Namespace private var ns
 
     var body: some View {
-        if let session = appState.activeSession {
-            Button {
-                appState.isWorkoutPresented = true
-            } label: {
-                HStack {
-                    Image(systemName: session.isPaused ? "pause.circle.fill" : "figure.strengthtraining.traditional")
-                        .font(.title2)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(session.name).font(.subheadline.weight(.semibold))
-                        TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                            Text(session.isPaused ? "Paused · \(Fmt.duration(session.duration(at: ctx.date)))"
-                                 : "In progress · \(Fmt.duration(session.duration(at: ctx.date)))")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
+        HStack(spacing: 0) {
+            ForEach(AppTab.allCases, id: \.self) { tab in
+                Button {
+                    selection = tab
+                    Haptics.tap()
+                } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: tab.icon).font(.title3.weight(.bold))
+                            .symbolEffect(.bounce, value: selection == tab)
+                        Text(tab.title).font(.caption.weight(.bold))
+                    }
+                    .frame(maxWidth: .infinity).padding(.vertical, 10)
+                    .background {
+                        if selection == tab {
+                            Capsule().fill(.white.opacity(0.2)).matchedGeometryEffect(id: "tab", in: ns)
                         }
                     }
-                    Spacer()
-                    Text("Resume").font(.subheadline.weight(.bold))
-                    Image(systemName: "chevron.up")
+                    .opacity(selection == tab ? 1 : 0.6)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.accentColor.opacity(0.4)))
-                .padding(.horizontal, 12)
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
+        }
+        .padding(6)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(.white.opacity(0.25)))
+        .shadow(color: .black.opacity(0.3), radius: 16, y: 6)
+    }
+}
+
+/// Floating rest countdown, shown above the tab bar while resting.
+struct RestTimerPill: View {
+    @Environment(RestTimer.self) private var timer
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.25)) { ctx in
+            let remaining = timer.remaining(at: ctx.date)
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle().stroke(.white.opacity(0.25), lineWidth: 4)
+                    Circle().trim(from: 0, to: timer.totalDuration > 0 ? remaining / timer.totalDuration : 0)
+                        .stroke(.white, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(.linear(duration: 0.25), value: remaining)
+                }
+                .frame(width: 34, height: 34)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("REST").font(.caption2.weight(.heavy)).tracking(2).opacity(0.75)
+                    Text(Fmt.seconds(Int(remaining.rounded(.up))))
+                        .font(.title3.weight(.black).monospacedDigit())
+                        .contentTransition(.numericText(countsDown: true))
+                }
+                Spacer()
+                Button("−15") { timer.extend(by: -15) }.buttonStyle(MiniButton())
+                Button("+15") { timer.extend(by: 15) }.buttonStyle(MiniButton())
+                Button { timer.skip() } label: { Image(systemName: "xmark") }.buttonStyle(MiniButton())
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(.white.opacity(0.25)))
+            .onChange(of: remaining <= 0) { _, done in if done { timer.checkCompletion() } }
+        }
+    }
+
+    struct MiniButton: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .font(.subheadline.weight(.heavy))
+                .frame(minWidth: 40, minHeight: 34)
+                .background(.white.opacity(configuration.isPressed ? 0.35 : 0.18), in: Capsule())
         }
     }
 }

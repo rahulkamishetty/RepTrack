@@ -116,99 +116,48 @@ enum ExerciseLibrary {
                                     equipment: e.equipment, kind: e.kind, instructions: e.instructions))
         }
 
-        if !UserDefaults.standard.bool(forKey: SettingsKey.didSeed) {
-            UserDefaults.standard.set(true, forKey: SettingsKey.didSeed)
-            try? context.save()
+        UserDefaults.standard.set(true, forKey: SettingsKey.didSeed)
+        try? context.save()
+        // New installs, and upgrades from the old version that never set up any days,
+        // get the starter week. Days the user already made are never touched.
+        if (try? context.fetchCount(FetchDescriptor<Routine>())) == 0 {
             seedStarterPlan(context)
         }
         try? context.save()
     }
 
-    /// The example weekly plan from the brief; fully editable afterwards.
+    /// Starter week: Mon Chest, Tue Back, Wed Legs, Thu Shoulders, Fri Arms, weekend rest.
+    /// Everything is editable in the app.
     @MainActor
     static func seedStarterPlan(_ context: ModelContext) {
         let all = (try? context.fetch(FetchDescriptor<Exercise>())) ?? []
-        let routines = SplitTemplate.build(.broSplit, exercises: all, unit: AppSettings.unit, startingOrder: 0, in: context)
-        // Mon Chest&Tri, Tue Back&Bi, Wed Legs, Thu Shoulders, Fri Upper, Sat/Sun rest
-        let plan: [Int: Int] = [2: 0, 3: 1, 4: 2, 5: 3, 6: 4]
-        for weekday in 1...7 {
-            let routine = plan[weekday].flatMap { routines.indices.contains($0) ? routines[$0] : nil }
-            context.insert(ScheduleEntry(weekday: weekday, routine: routine))
-        }
-    }
-}
-
-// MARK: - Split templates
-
-enum SplitTemplate: String, CaseIterable, Identifiable {
-    case pushPullLegs = "Push, Pull, Legs"
-    case upperLower = "Upper / Lower"
-    case fullBody = "Full Body"
-    case broSplit = "Bro Split"
-
-    var id: String { rawValue }
-
-    /// Routine name → exercises (name, sets, repMin, repMax, rest).
-    var routines: [(String, [(String, Int, Int, Int, Int)])] {
-        switch self {
-        case .pushPullLegs:
-            return [
-                ("Push", [("Barbell Bench Press", 3, 6, 10, 150), ("Incline Dumbbell Press", 3, 8, 12, 120),
-                          ("Shoulder Press", 3, 8, 12, 120), ("Lateral Raise", 3, 12, 15, 60), ("Rope Pushdown", 3, 10, 15, 60)]),
-                ("Pull", [("Deadlift", 3, 4, 6, 180), ("Lat Pulldown", 3, 8, 12, 90), ("Seated Cable Row", 3, 8, 12, 90),
-                          ("Reverse Fly", 3, 12, 15, 60), ("Hammer Curl", 3, 10, 12, 60)]),
-                ("Legs", [("Squat", 3, 6, 10, 180), ("Romanian Deadlift", 3, 8, 12, 120), ("Leg Press", 3, 10, 15, 120),
-                          ("Leg Curl", 3, 10, 15, 60), ("Calf Raise", 4, 10, 15, 60)]),
-            ]
-        case .upperLower:
-            return [
-                ("Upper", [("Barbell Bench Press", 4, 6, 10, 150), ("Barbell Row", 4, 6, 10, 120), ("Shoulder Press", 3, 8, 12, 90),
-                           ("Lat Pulldown", 3, 8, 12, 90), ("Dumbbell Curl", 2, 10, 12, 60), ("Rope Pushdown", 2, 10, 12, 60)]),
-                ("Lower", [("Squat", 4, 6, 10, 180), ("Romanian Deadlift", 3, 8, 12, 120), ("Leg Extension", 3, 10, 15, 60),
-                           ("Leg Curl", 3, 10, 15, 60), ("Calf Raise", 3, 10, 15, 60), ("Plank", 3, 30, 60, 60)]),
-            ]
-        case .fullBody:
-            return [
-                ("Full Body A", [("Squat", 3, 6, 10, 150), ("Barbell Bench Press", 3, 6, 10, 150), ("Barbell Row", 3, 8, 12, 90),
-                                 ("Lateral Raise", 2, 12, 15, 60), ("Plank", 3, 30, 60, 60)]),
-                ("Full Body B", [("Deadlift", 3, 4, 6, 180), ("Shoulder Press", 3, 8, 12, 120), ("Lat Pulldown", 3, 8, 12, 90),
-                                 ("Leg Press", 3, 10, 15, 120), ("Hanging Leg Raise", 3, 8, 15, 60)]),
-            ]
-        case .broSplit:
-            return [
-                ("Chest & Triceps", [("Barbell Bench Press", 3, 6, 10, 150), ("Dumbbell Bench Press", 3, 8, 12, 120),
-                                     ("Cable Fly", 3, 10, 15, 60), ("Rope Pushdown", 3, 10, 15, 60), ("Skull Crushers", 3, 8, 12, 60)]),
-                ("Back & Biceps", [("Lat Pulldown", 3, 8, 12, 90), ("Seated Cable Row", 3, 8, 12, 90), ("Single-Arm Dumbbell Row", 3, 8, 12, 90),
-                                   ("Dumbbell Curl", 3, 8, 12, 60), ("Hammer Curl", 3, 10, 12, 60)]),
-                ("Legs", [("Squat", 3, 6, 10, 180), ("Leg Press", 3, 10, 15, 120), ("Leg Curl", 3, 10, 15, 60),
-                          ("Leg Extension", 3, 10, 15, 60), ("Calf Raise", 4, 10, 15, 60)]),
-                ("Shoulders", [("Shoulder Press", 3, 8, 12, 120), ("Lateral Raise", 4, 12, 15, 60), ("Front Raise", 3, 10, 12, 60),
-                               ("Reverse Fly", 3, 12, 15, 60), ("Plank", 3, 30, 60, 60)]),
-                ("Upper Body", [("Incline Dumbbell Press", 3, 8, 12, 120), ("Barbell Row", 3, 8, 12, 120), ("Arnold Press", 3, 8, 12, 90),
-                                ("Pull-ups", 3, 6, 10, 120), ("Barbell Curl", 2, 10, 12, 60), ("Overhead Triceps Extension", 2, 10, 12, 60)]),
-            ]
-        }
-    }
-
-    @MainActor
-    @discardableResult
-    static func build(_ template: SplitTemplate, exercises: [Exercise], unit: WeightUnit,
-                      startingOrder: Int, in context: ModelContext) -> [Routine] {
-        let byName = Dictionary(exercises.map { ($0.name.lowercased(), $0) }, uniquingKeysWith: { a, _ in a })
-        var result: [Routine] = []
-        for (i, (name, items)) in template.routines.enumerated() {
-            let routine = Routine(name: name, splitName: template.rawValue, sortOrder: startingOrder + i)
+        let byName = Dictionary(all.map { ($0.name.lowercased(), $0) }, uniquingKeysWith: { a, _ in a })
+        let days: [(String, Int, [(String, Int)])] = [
+            ("Chest", 2, [("Barbell Bench Press", 3), ("Incline Dumbbell Press", 3), ("Cable Fly", 3), ("Pec Deck Fly", 3)]),
+            ("Back", 3, [("Lat Pulldown", 3), ("Seated Cable Row", 3), ("Single-Arm Dumbbell Row", 3), ("Barbell Row", 3)]),
+            ("Legs", 4, [("Squat", 3), ("Leg Press", 3), ("Leg Curl", 3), ("Leg Extension", 3), ("Calf Raise", 4)]),
+            ("Shoulders", 5, [("Shoulder Press", 3), ("Lateral Raise", 4), ("Front Raise", 3), ("Reverse Fly", 3)]),
+            ("Arms", 6, [("Dumbbell Curl", 3), ("Hammer Curl", 3), ("Rope Pushdown", 3), ("Overhead Triceps Extension", 3)]),
+        ]
+        var scheduled: [Int: Routine] = [:]
+        for (i, (name, weekday, items)) in days.enumerated() {
+            let routine = Routine(name: name, sortOrder: i)
             context.insert(routine)
-            for (j, item) in items.enumerated() {
-                guard let ex = byName[item.0.lowercased()] else { continue }
-                let re = RoutineExercise(exercise: ex, order: j, targetSets: item.1, repMin: item.2, repMax: item.3,
-                                         restSeconds: item.4)
-                if ex.kind == .duration { re.targetDurationSeconds = item.3 }
+            for (j, (exName, sets)) in items.enumerated() {
+                guard let ex = byName[exName.lowercased()] else { continue }
+                let re = RoutineExercise(exercise: ex, order: j, targetSets: sets)
                 context.insert(re)
                 re.routine = routine
             }
-            result.append(routine)
+            scheduled[weekday] = routine
         }
-        return result
+        let existing = (try? context.fetch(FetchDescriptor<ScheduleEntry>())) ?? []
+        for weekday in 1...7 {
+            if let entry = existing.first(where: { $0.weekday == weekday }) {
+                if entry.routine == nil { entry.routine = scheduled[weekday] }
+            } else {
+                context.insert(ScheduleEntry(weekday: weekday, routine: scheduled[weekday]))
+            }
+        }
     }
 }
