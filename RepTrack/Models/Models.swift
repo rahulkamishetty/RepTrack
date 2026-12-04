@@ -16,6 +16,10 @@ final class Exercise {
     var kindRaw: String = ExerciseKind.weighted.rawValue
     var instructions: String = ""
     var isCustom: Bool = false
+    /// Hidden from lists after the user deletes it. Kept so past workouts still show it.
+    var isArchived: Bool = false
+    /// The built-in library name this exercise was seeded from, so renaming it doesn't bring the original back.
+    var libraryKey: String = ""
     /// Optional per-exercise progression step (in the user's unit). Overrides the equipment default.
     var incrementOverride: Double?
     var createdAt: Date = Date()
@@ -73,6 +77,8 @@ final class Routine {
     var notes: String = ""
     var sortOrder: Int = 0
     var createdAt: Date = Date()
+    /// Muscles the user says this day trains, e.g. Push = chest, shoulders, triceps. Empty = not set yet.
+    var targetMusclesRaw: [String] = []
 
     @Relationship(deleteRule: .cascade, inverse: \RoutineExercise.routine)
     var exercises: [RoutineExercise]? = []
@@ -93,9 +99,17 @@ final class Routine {
         (exercises ?? []).sorted { $0.order < $1.order }
     }
 
+    /// The muscles the user picked for this day, in body order.
+    var targetMuscles: [MuscleGroup] {
+        get { MuscleGroup.allCases.filter { targetMusclesRaw.contains($0.rawValue) } }
+        set { targetMusclesRaw = MuscleGroup.allCases.filter(newValue.contains).map(\.rawValue) }
+    }
+
+    /// What this day trains: the user's own list if they set one, otherwise worked out from its exercises.
     var muscleGroups: [MuscleGroup] {
-        var seen = Set<MuscleGroup>()
-        return orderedExercises.compactMap { $0.exercise?.primaryMuscle }.filter { seen.insert($0).inserted }
+        if !targetMusclesRaw.isEmpty { return targetMuscles }
+        let used = Set(orderedExercises.compactMap { $0.exercise?.primaryMuscle })
+        return MuscleGroup.allCases.filter(used.contains)
     }
 }
 

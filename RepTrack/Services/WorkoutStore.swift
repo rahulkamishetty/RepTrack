@@ -258,14 +258,69 @@ enum WorkoutStore {
     }
 
     /// Finds an exercise by name (case-insensitive) or creates a custom one.
+    /// A deleted exercise with that name comes back, with its history.
     static func exercise(named name: String, context: ModelContext, guess muscle: MuscleGroup = .chest) -> Exercise {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let all = (try? context.fetch(FetchDescriptor<Exercise>())) ?? []
-        if let match = all.first(where: { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }) { return match }
+        if let match = existingExercise(named: trimmed, context: context) {
+            match.isArchived = false
+            save(context)
+            return match
+        }
         let ex = Exercise(name: trimmed, primary: muscle, equipment: .other, isCustom: true)
         context.insert(ex)
         save(context)
         return ex
+    }
+
+    /// Any exercise with this name (case-insensitive), deleted ones included.
+    static func existingExercise(named name: String, excluding: Exercise? = nil, context: ModelContext) -> Exercise? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let all = (try? context.fetch(FetchDescriptor<Exercise>())) ?? []
+        let matches = all.filter { $0.id != excluding?.id && $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }
+        return matches.first { !$0.isArchived } ?? matches.first
+    }
+
+    // MARK: - Exercise list
+
+    /// Saves a new exercise or changes to an existing one. Returns nil if another exercise already has the name.
+    @discardableResult
+    static func saveExercise(_ existing: Exercise?, name: String, primary: MuscleGroup, equipment: Equipment,
+                             kind: ExerciseKind, context: ModelContext) -> Exercise? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        var target = existing
+        if let clash = existingExercise(named: trimmed, excluding: existing, context: context) {
+            // Re-adding a deleted exercise brings it back instead of making a duplicate.
+            guard existing == nil, clash.isArchived else { return nil }
+            clash.isArchived = false
+            target = clash
+        }
+        let ex = target ?? {
+            let e = Exercise(name: trimmed, primary: primary, equipment: equipment, kind: kind, isCustom: true)
+            context.insert(e)
+            return e
+        }()
+        ex.name = trimmed
+        ex.primaryMuscleRaw = primary.rawValue
+        ex.secondaryMusclesRaw.removeAll { $0 == primary.rawValue }
+        ex.equipmentRaw = equipment.rawValue
+        ex.kindRaw = kind.rawValue
+        save(context)
+        return ex
+    }
+
+    /// Removes an exercise from the list and from every day's plan. Workouts already logged keep it.
+    static func deleteExercise(_ exercise: Exercise, context: ModelContext) {
+        for re in exercise.routineEntries ?? [] { removeExercise(re, context: context) }
+        exercise.isArchived = true
+        save(context)
+    }
+
+    // MARK: - Day muscles
+
+    static func setMuscles(_ muscles: [MuscleGroup], for routine: Routine, context: ModelContext) {
+        routine.targetMuscles = muscles
+        save(context)
     }
 
     // MARK: - Housekeeping

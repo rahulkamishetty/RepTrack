@@ -38,7 +38,7 @@ struct TodayView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     weekStrip
-                    header(dayName: dayName, items: items, history: history)
+                    header(dayName: dayName, routine: routine, items: items, history: history)
                     if items.isEmpty {
                         emptyCard(isRest: dayName == nil)
                     } else {
@@ -121,7 +121,7 @@ struct TodayView: View {
 
     // MARK: - Header
 
-    private func header(dayName: String?, items: [TodayItem], history: HistoryIndex) -> some View {
+    private func header(dayName: String?, routine: Routine?, items: [TodayItem], history: HistoryIndex) -> some View {
         let heavier = items.filter { item in
             guard let today = StrengthMath.topSet(of: item.sets.map(PerformedSet.init)),
                   let last = WorkoutStore.lastTime(item.exercise, history: history, now: selectedDay)?.topSet else { return false }
@@ -130,6 +130,7 @@ struct TodayView: View {
         let eyebrow = isToday ? "Today · " + selectedDay.formatted(.dateTime.weekday(.wide))
             : selectedDay.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
         var subtitle = "\(items.count) exercise\(items.count == 1 ? "" : "s")"
+        if let muscles = routine?.muscleGroups, !muscles.isEmpty { subtitle = muscles.joinedNames + "\n" + subtitle }
         if heavier > 0 { subtitle += " · \(heavier) heavier than last time 🔥" }
 
         return HStack(alignment: .center) {

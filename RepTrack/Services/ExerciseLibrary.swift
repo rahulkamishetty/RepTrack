@@ -110,10 +110,18 @@ enum ExerciseLibrary {
     @MainActor
     static func seedIfNeeded(_ context: ModelContext) {
         let existing = (try? context.fetch(FetchDescriptor<Exercise>())) ?? []
-        let names = Set(existing.map { $0.name.lowercased() })
-        for e in entries where !names.contains(e.name.lowercased()) {
-            context.insert(Exercise(name: e.name, primary: e.primary, secondary: e.secondary,
-                                    equipment: e.equipment, kind: e.kind, instructions: e.instructions))
+        let builtInNames = Set(entries.map { $0.name.lowercased() })
+        // Older installs didn't record which built-in each exercise came from; fill that in by name.
+        for ex in existing where !ex.isCustom && ex.libraryKey.isEmpty && builtInNames.contains(ex.name.lowercased()) {
+            ex.libraryKey = ex.name
+        }
+        // An exercise the user renamed or deleted still holds its built-in key, so it isn't re-added.
+        let known = Set(existing.flatMap { [$0.name.lowercased(), $0.libraryKey.lowercased()] })
+        for e in entries where !known.contains(e.name.lowercased()) {
+            let ex = Exercise(name: e.name, primary: e.primary, secondary: e.secondary,
+                              equipment: e.equipment, kind: e.kind, instructions: e.instructions)
+            ex.libraryKey = e.name
+            context.insert(ex)
         }
 
         UserDefaults.standard.set(true, forKey: SettingsKey.didSeed)
@@ -132,16 +140,18 @@ enum ExerciseLibrary {
     static func seedStarterPlan(_ context: ModelContext) {
         let all = (try? context.fetch(FetchDescriptor<Exercise>())) ?? []
         let byName = Dictionary(all.map { ($0.name.lowercased(), $0) }, uniquingKeysWith: { a, _ in a })
-        let days: [(String, Int, [(String, Int)])] = [
-            ("Chest", 2, [("Barbell Bench Press", 3), ("Incline Dumbbell Press", 3), ("Cable Fly", 3), ("Pec Deck Fly", 3)]),
-            ("Back", 3, [("Lat Pulldown", 3), ("Seated Cable Row", 3), ("Single-Arm Dumbbell Row", 3), ("Barbell Row", 3)]),
-            ("Legs", 4, [("Squat", 3), ("Leg Press", 3), ("Leg Curl", 3), ("Leg Extension", 3), ("Calf Raise", 4)]),
-            ("Shoulders", 5, [("Shoulder Press", 3), ("Lateral Raise", 4), ("Front Raise", 3), ("Reverse Fly", 3)]),
-            ("Arms", 6, [("Dumbbell Curl", 3), ("Hammer Curl", 3), ("Rope Pushdown", 3), ("Overhead Triceps Extension", 3)]),
+        let days: [(String, Int, [MuscleGroup], [(String, Int)])] = [
+            ("Chest", 2, [.chest], [("Barbell Bench Press", 3), ("Incline Dumbbell Press", 3), ("Cable Fly", 3), ("Pec Deck Fly", 3)]),
+            ("Back", 3, [.back], [("Lat Pulldown", 3), ("Seated Cable Row", 3), ("Single-Arm Dumbbell Row", 3), ("Barbell Row", 3)]),
+            ("Legs", 4, [.quads, .hamstrings, .glutes, .calves],
+             [("Squat", 3), ("Leg Press", 3), ("Leg Curl", 3), ("Leg Extension", 3), ("Calf Raise", 4)]),
+            ("Shoulders", 5, [.shoulders], [("Shoulder Press", 3), ("Lateral Raise", 4), ("Front Raise", 3), ("Reverse Fly", 3)]),
+            ("Arms", 6, [.biceps, .triceps], [("Dumbbell Curl", 3), ("Hammer Curl", 3), ("Rope Pushdown", 3), ("Overhead Triceps Extension", 3)]),
         ]
         var scheduled: [Int: Routine] = [:]
-        for (i, (name, weekday, items)) in days.enumerated() {
+        for (i, (name, weekday, muscles, items)) in days.enumerated() {
             let routine = Routine(name: name, sortOrder: i)
+            routine.targetMuscles = muscles
             context.insert(routine)
             for (j, (exName, sets)) in items.enumerated() {
                 guard let ex = byName[exName.lowercased()] else { continue }

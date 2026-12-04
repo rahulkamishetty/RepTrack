@@ -46,6 +46,22 @@ struct MyWeekView: View {
                             .buttonStyle(.plain)
                         }
 
+                        Text("EXERCISES").font(.footnote.weight(.heavy)).tracking(3).opacity(0.8).padding(.top, 6)
+                        NavigationLink { ExercisesView() } label: {
+                            GlassCard {
+                                HStack(spacing: 14) {
+                                    Image(systemName: "list.bullet.rectangle.portrait.fill").font(.title2.weight(.bold))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Your exercise list").font(.headline.weight(.heavy))
+                                        Text("Add your own, rename or delete exercises").font(.caption.weight(.semibold)).opacity(0.8)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right").font(.caption.weight(.bold)).opacity(0.7)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+
                         Text("SETTINGS").font(.footnote.weight(.heavy)).tracking(3).opacity(0.8).padding(.top, 6)
                         SettingsCard()
                     }
@@ -115,6 +131,9 @@ struct MyWeekView: View {
             }
             Spacer(minLength: 4)
             Text(r.name).font(.title3.weight(.black)).lineLimit(1)
+            if !r.muscleGroups.isEmpty {
+                Text(r.muscleGroups.joinedNames).font(.caption.weight(.bold)).lineLimit(2)
+            }
             Text(names.isEmpty ? "No exercises yet" : "\(names.count) exercises").font(.caption.weight(.semibold)).opacity(0.85)
         }
         .padding(14)
@@ -152,11 +171,19 @@ struct DayPlanView: View {
                             .onSubmit { WorkoutStore.save(context) }
                     }
                     .padding(.top, 8)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Muscles").font(.headline)
+                        MuscleChips(selected: routine.muscleGroups) { muscles in
+                            WorkoutStore.setMuscles(muscles, for: routine, context: context)
+                        }
+                    }
+                    .padding(.top, 4)
                     HStack {
                         Text("Exercises").font(.headline)
                         Spacer()
                         Text("Sets").font(.caption.weight(.semibold)).opacity(0.7)
                     }
+                    .padding(.top, 6)
                 }
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
@@ -207,7 +234,7 @@ struct DayPlanView: View {
             WorkoutStore.save(context)
         }
         .sheet(isPresented: $showPicker) {
-            ExercisePickerSheet(guess: MuscleGroup.guess(from: routine.name)) { ex in
+            ExercisePickerSheet(focus: routine.muscleGroups) { ex in
                 WorkoutStore.addExercise(ex, to: routine, context: context)
             }
         }

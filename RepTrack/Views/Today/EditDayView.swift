@@ -37,7 +37,7 @@ struct EditDayView: View {
             }
         }
         .sheet(isPresented: $showPicker) {
-            ExercisePickerSheet(guess: MuscleGroup.guess(from: dayName)) { ex in
+            ExercisePickerSheet(focus: session?.routine?.muscleGroups ?? []) { ex in
                 if let session { WorkoutStore.addExercise(ex, to: session, context: context) }
                 savedAsUsual = false
             }
@@ -87,6 +87,17 @@ struct EditDayView: View {
 
                 dayPicker(session)
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+
+                if let routine = session.routine {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Muscles").font(.headline)
+                        MuscleChips(selected: routine.muscleGroups) { muscles in
+                            WorkoutStore.setMuscles(muscles, for: routine, context: context)
+                        }
+                        Text("Applies to every \(routine.name) day.").font(.caption.weight(.semibold)).opacity(0.7)
+                    }
+                    .padding(.top, 4)
+                }
 
                 HStack {
                     Text("Exercises").font(.headline)
@@ -193,67 +204,89 @@ struct EditDayView: View {
     }
 }
 
-extension MuscleGroup {
-    /// Best guess at the muscle a day trains, for new custom exercises.
-    static func guess(from dayName: String?) -> MuscleGroup {
-        let n = (dayName ?? "").lowercased()
-        if n.contains("back") || n.contains("pull") { return .back }
-        if n.contains("leg") || n.contains("squat") { return .quads }
-        if n.contains("shoulder") { return .shoulders }
-        if n.contains("arm") || n.contains("bicep") { return .biceps }
-        if n.contains("tricep") { return .triceps }
-        if n.contains("core") || n.contains("ab") { return .core }
-        return .chest
-    }
-}
-
 // MARK: - Exercise picker
 
 struct ExercisePickerSheet: View {
-    var guess: MuscleGroup = .chest
+    /// The day's muscles. Their exercises are listed first and new exercises default to the first one.
+    var focus: [MuscleGroup] = []
     let onPick: (Exercise) -> Void
 
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
-    @Query(sort: \Exercise.name) private var exercises: [Exercise]
+    @Query(filter: #Predicate<Exercise> { !$0.isArchived }, sort: \Exercise.name) private var exercises: [Exercise]
     @State private var search = ""
+    @State private var editing: ExerciseDraft?
+    @State private var deleting: Exercise?
 
     var body: some View {
         let term = search.trimmingCharacters(in: .whitespaces)
         let filtered = term.isEmpty ? exercises : exercises.filter { $0.name.localizedCaseInsensitiveContains(term) }
-        let groups = Dictionary(grouping: filtered) { $0.primaryMuscle.category }
-        let order = ["Chest", "Back", "Legs", "Shoulders", "Biceps", "Triceps", "Core"]
-        let keys = groups.keys.sorted { (order.firstIndex(of: $0) ?? 99, $0) < (order.firstIndex(of: $1) ?? 99, $1) }
+        let forDay = filtered.filter { focus.contains($0.primaryMuscle) }
+        let others = filtered.filter { !focus.contains($0.primaryMuscle) }
+        let groups = Dictionary(grouping: others) { $0.primaryMuscle.category }
+        let keys = MuscleGroup.categoryOrder.filter { groups[$0] != nil }
         let exact = exercises.contains { $0.name.caseInsensitiveCompare(term) == .orderedSame }
 
         NavigationStack {
             List {
-                if !term.isEmpty && !exact {
+                if !exact {
                     Button {
-                        pick(WorkoutStore.exercise(named: term, context: context, guess: guess))
+                        editing = ExerciseDraft(name: term, muscle: focus.first ?? .chest)
                     } label: {
-                        Label("Add “\(term)” as a new exercise", systemImage: "plus.circle.fill").font(.body.weight(.semibold))
+                        Label(term.isEmpty ? "Create a new exercise" : "Add “\(term)” as a new exercise",
+                              systemImage: "plus.circle.fill").font(.body.weight(.semibold))
+                    }
+                }
+                if !forDay.isEmpty {
+                    Section("For this day · \(focus.joinedNames)") {
+                        ForEach(forDay) { row($0) }
                     }
                 }
                 ForEach(keys, id: \.self) { key in
                     Section(key) {
-                        ForEach(groups[key] ?? []) { ex in
-                            Button { pick(ex) } label: {
-                                HStack {
-                                    Text(ex.name)
-                                    Spacer()
-                                    Text(ex.equipment.displayName).font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            .foregroundStyle(.primary)
-                        }
+                        ForEach(groups[key] ?? []) { row($0) }
                     }
                 }
             }
             .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search or type a new name")
             .navigationTitle("Add exercise")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) {
+                    NavigationLink("Edit list") { ExercisesView() }
+                }
+            }
+            .sheet(item: $editing) { draft in
+                ExerciseEditorSheet(draft: draft) { ex in
+                    if draft.exercise == nil { pick(ex) }
+                }
+            }
+            .confirmationDialog("Delete \(deleting?.name ?? "")?",
+                                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                                titleVisibility: .visible) {
+                Button("Delete exercise", role: .destructive) {
+                    if let deleting { WorkoutStore.deleteExercise(deleting, context: context) }
+                    deleting = nil
+                }
+            } message: {
+                Text("It's removed from your list and from your days. Workouts you already logged keep it.")
+            }
+        }
+    }
+
+    private func row(_ ex: Exercise) -> some View {
+        Button { pick(ex) } label: {
+            HStack {
+                Text(ex.name)
+                Spacer()
+                Text(ex.equipment.displayName).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .foregroundStyle(.primary)
+        .swipeActions {
+            Button("Delete", role: .destructive) { deleting = ex }
+            Button("Edit") { editing = ExerciseDraft(ex) }.tint(.blue)
         }
     }
 

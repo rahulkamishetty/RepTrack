@@ -166,4 +166,70 @@ final class WorkoutStoreTests: XCTestCase {
         XCTAssertEqual(WorkoutStore.lastTime(bench, history: history, now: thursday)?.topSet?.weight, 135)
         XCTAssertEqual(WorkoutStore.plannedSets(bench, routine: nil, history: history, now: thursday), 3)
     }
+
+    // MARK: - Day muscles
+
+    func testDayMusclesAreUserChosen() throws {
+        let push = WorkoutStore.createRoutine(named: "Push", context: context)
+        XCTAssertEqual(push.muscleGroups, [], "a new empty day trains nothing yet")
+        WorkoutStore.setMuscles([.triceps, .chest, .shoulders], for: push, context: context)
+        XCTAssertEqual(push.muscleGroups, [.chest, .shoulders, .triceps], "kept in body order")
+        // Adding an exercise for another muscle doesn't change what the user picked.
+        WorkoutStore.addExercise(WorkoutStore.exercise(named: "Lat Pulldown", context: context), to: push, context: context)
+        XCTAssertEqual(push.muscleGroups, [.chest, .shoulders, .triceps])
+    }
+
+    func testDayWithoutChosenMusclesUsesItsExercises() throws {
+        let r = WorkoutStore.createRoutine(named: "Mixed", context: context)
+        WorkoutStore.addExercise(WorkoutStore.exercise(named: "Rope Pushdown", context: context), to: r, context: context)
+        WorkoutStore.addExercise(WorkoutStore.exercise(named: "Barbell Bench Press", context: context), to: r, context: context)
+        XCTAssertEqual(r.muscleGroups, [.chest, .triceps])
+    }
+
+    func testStarterDaysHaveMuscles() throws {
+        XCTAssertEqual(try routine("Arms").targetMuscles, [.biceps, .triceps])
+        XCTAssertEqual(try routine("Chest").targetMuscles, [.chest])
+    }
+
+    // MARK: - Exercise list
+
+    private var visibleExercises: [Exercise] {
+        ((try? context.fetch(FetchDescriptor<Exercise>())) ?? []).filter { !$0.isArchived }
+    }
+
+    func testAddCustomExercise() throws {
+        let ex = try XCTUnwrap(WorkoutStore.saveExercise(nil, name: "  Landmine Press ", primary: .shoulders,
+                                                         equipment: .barbell, kind: .weighted, context: context))
+        XCTAssertEqual(ex.name, "Landmine Press")
+        XCTAssertEqual(ex.primaryMuscle, .shoulders)
+        XCTAssertTrue(ex.isCustom)
+        XCTAssertNil(WorkoutStore.saveExercise(nil, name: "landmine press", primary: .chest, equipment: .other,
+                                               kind: .weighted, context: context), "no duplicate names")
+    }
+
+    func testRenamedBuiltInIsNotAddedBack() throws {
+        let bench = try XCTUnwrap(visibleExercises.first { $0.name == "Barbell Bench Press" })
+        WorkoutStore.saveExercise(bench, name: "Flat Bench", primary: .chest, equipment: .barbell, kind: .weighted, context: context)
+        ExerciseLibrary.seedIfNeeded(context)
+        XCTAssertFalse(visibleExercises.contains { $0.name == "Barbell Bench Press" })
+        XCTAssertEqual(visibleExercises.filter { $0.name == "Flat Bench" }.count, 1)
+    }
+
+    func testDeletedExerciseLeavesDaysButKeepsHistory() throws {
+        let chest = try routine("Chest")
+        let fly = try XCTUnwrap(visibleExercises.first { $0.name == "Cable Fly" })
+        TestSupport.session(context, date: thursday, [(fly, [PerformedSet(weight: 30, reps: 12)])])
+        WorkoutStore.deleteExercise(fly, context: context)
+        ExerciseLibrary.seedIfNeeded(context)
+
+        XCTAssertFalse(visibleExercises.contains { $0.name == "Cable Fly" }, "deleted built-ins stay deleted")
+        XCTAssertFalse(chest.orderedExercises.contains { $0.exercise?.id == fly.id })
+        XCTAssertEqual(fly.workoutEntries?.count, 1, "logged workout still has it")
+
+        // Adding it again brings back the same exercise, history and all.
+        let back = WorkoutStore.saveExercise(nil, name: "Cable Fly", primary: .chest, equipment: .cable, kind: .weighted, context: context)
+        XCTAssertEqual(back?.id, fly.id)
+        XCTAssertFalse(fly.isArchived)
+    }
 }
+
